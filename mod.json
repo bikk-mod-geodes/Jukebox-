@@ -1,9 +1,19 @@
 {
   "geode": "5.11.2",
-  "gd": { "win": "2.2081" },
+  "gd": {
+    "win": "2.2081"
+  },
   "id": "bikky.jukebox-plus",
   "name": "Jukebox+",
-  "version": "v1.0.0",
+  "version": "v1.2.0",
   "developer": "Bikky",
-  "description": "Swap a level's custom song for your own audio file."
+  "description": "Swap a level's custom song for your own audio file.",
+  "dependencies": {
+    "geode.node-ids": ">=1.0.0"
+  },
+  "resources": {
+    "files": [
+      "resources/button.png"
+    ]
+  }
 }
