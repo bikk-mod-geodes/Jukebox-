@@ -5,6 +5,7 @@
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/file.hpp>
 #include <Geode/utils/web.hpp>
+#include <imgui-cocos.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <chrono>
 
@@ -42,140 +43,6 @@ static void saveSong(std::string name, std::string artist, std::string level, in
     Mod::get()->setSavedValue("songs", songs);
 }
 
-static void panel(CCNode* parent, CCPoint pos, CCSize size, ccColor3B color) {
-    auto bg = CCScale9Sprite::create("square02b_001.png");
-    bg->setContentSize(size * 2.f);
-    bg->setScale(.5f);
-    bg->setColor(color);
-    bg->setPosition(pos);
-    parent->addChild(bg);
-}
-static void text(CCNode* parent, std::string const& value, CCPoint pos, float scale, float width, ccColor3B color = { 245, 246, 251 }) {
-    auto label = CCLabelBMFont::create(value.c_str(), "bigFont.fnt");
-    label->setAnchorPoint({ 0.f, .5f });
-    label->limitLabelWidth(width, scale, .1f);
-    label->setColor(color);
-    label->setPosition(pos);
-    parent->addChild(label);
-}
-static constexpr ccColor3B PANEL = { 23, 25, 35 }, PURPLE = { 139, 92, 246 }, DARK = { 34, 37, 54 }, MUTED = { 146, 153, 173 };
-
-template <class F>
-static void button(CCMenu* menu, char const* label, CCPoint pos, float width, ccColor3B color, F callback) {
-    auto node = CCNode::create();
-    node->setContentSize({ width, 20.f });
-    node->setAnchorPoint({ .5f, .5f });
-    panel(node, { width / 2.f, 10.f }, { width, 20.f }, color);
-    auto t = CCLabelBMFont::create(label, "bigFont.fnt");
-    t->limitLabelWidth(width - 8.f, .35f, .1f);
-    t->setPosition({ width / 2.f, 10.f });
-    node->addChild(t);
-    auto item = CCMenuItemExt::createSpriteExtra(node, [callback](auto) { callback(); });
-    item->setPosition(pos);
-    menu->addChild(item);
-}
-static CCMenu* newMenu(CCNode* parent) {
-    auto menu = CCMenu::create();
-    menu->setPosition({ 0.f, 0.f });
-    parent->addChild(menu, 1);
-    return menu;
-}
-static TextInput* input(CCNode* parent, char const* hint, CCPoint pos, float width) {
-    auto box = TextInput::create(width, hint);
-    box->setCommonFilter(CommonFilter::Any);
-    box->setScale(.8f);
-    box->setPosition(pos);
-    parent->addChild(box);
-    return box;
-}
-
-class ImportPopup : public Popup {
-    bool m_hosted = false;
-    fs::path m_file;
-    TextInput *m_name, *m_artist, *m_level, *m_offset, *m_url;
-    CCNode* m_source = nullptr;
-    geode::Function<void()> m_done;
-    async::TaskHolder<file::PickResult> m_picker;
-    async::TaskHolder<web::WebResponse> m_web;
-
-    bool init(geode::Function<void()> done) {
-        if (!Popup::init(300.f, 270.f)) return false;
-        m_done = std::move(done);
-        this->setTitle("Import song");
-        button(m_buttonMenu, "Local", { 100.f, 228.f }, 90.f, DARK, [this] { this->source(false); });
-        button(m_buttonMenu, "Hosted", { 200.f, 228.f }, 90.f, DARK, [this] { this->source(true); });
-        m_name = input(m_mainLayer, "Song name *", { 150.f, 196.f }, 300.f);
-        m_artist = input(m_mainLayer, "Artist name *", { 150.f, 166.f }, 300.f);
-        m_level = input(m_mainLayer, "Level name (optional)", { 150.f, 136.f }, 300.f);
-        m_offset = input(m_mainLayer, "Start offset (ms)", { 150.f, 106.f }, 300.f);
-        m_url = input(m_mainLayer, "https://example.com/song.mp3", { 150.f, 72.f }, 300.f);
-        m_source = CCNode::create();
-        m_mainLayer->addChild(m_source);
-        button(m_buttonMenu, "Cancel", { 100.f, 30.f }, 90.f, DARK, [this] { this->onClose(nullptr); });
-        button(m_buttonMenu, "Add song", { 200.f, 30.f }, 90.f, PURPLE, [this] { this->add(); });
-        this->source(false);
-        return true;
-    }
-    void source(bool hosted) {
-        m_hosted = hosted;
-        m_url->setVisible(hosted);
-        m_url->setEnabled(hosted);
-        queueInMainThread([self = Ref(this)] { self->drawPicker(); });
-    }
-    void drawPicker() {
-        m_source->removeAllChildren();
-        if (m_hosted) return;
-        auto label = m_file.empty() ? std::string("Browse audio file") : utils::string::pathToString(m_file.filename());
-        button(newMenu(m_source), label.c_str(), { 150.f, 72.f }, 240.f, DARK, [this] { this->browse(); });
-    }
-    void browse() {
-        file::FilePickOptions options;
-        options.filters.push_back({ "Audio", { "*.mp3", "*.ogg", "*.wav", "*.flac" } });
-        m_picker.spawn(file::pick(file::PickMode::OpenFile, options), [this](file::PickResult result) {
-            if (result.isErr()) return;
-            auto picked = result.unwrap();
-            if (!picked) return;
-            m_file = *picked;
-            if (m_name->getString().empty()) m_name->setString(utils::string::pathToString(m_file.stem()));
-            this->drawPicker();
-        });
-    }
-    void add() {
-        std::string name = m_name->getString(), artist = m_artist->getString(), level = m_level->getString();
-        int offset = utils::numFromString<int>(m_offset->getString()).unwrapOr(0);
-        if (name.empty() || artist.empty()) return say("Enter a song and artist name");
-        if (!m_hosted) {
-            if (m_file.empty()) return say("Select an audio file first");
-            auto file = newName("") + utils::string::pathToString(m_file.extension());
-            std::error_code e;
-            fs::copy_file(m_file, songDir() / file, e);
-            if (e) return say("Couldn't copy that file");
-            saveSong(name, artist, level, offset, file);
-            return this->finish();
-        }
-        std::string url = m_url->getString();
-        if (!url.starts_with("https://")) return say("Enter an https link");
-        say("Downloading...");
-        m_web.spawn(web::WebRequest().get(url), [this, name, artist, level, offset](web::WebResponse res) {
-            auto file = newName(".mp3");
-            if (!res.ok() || res.into(songDir() / file).isErr()) return say("Download failed");
-            saveSong(name, artist, level, offset, file);
-            this->finish();
-        });
-    }
-    void finish() {
-        m_done();
-        this->onClose(nullptr);
-    }
-public:
-    static ImportPopup* create(geode::Function<void()> done) {
-        auto p = new ImportPopup();
-        if (p->init(std::move(done))) { p->autorelease(); return p; }
-        delete p;
-        return nullptr;
-    }
-};
-
 static matjson::Value loadIndexes() {
     auto saved = Mod::get()->getSavedValue<matjson::Value>("indexes");
     if (saved.isArray()) return saved;
@@ -192,63 +59,21 @@ static fs::path indexPath(std::string const& file) {
     return Mod::get()->getSaveDir() / "indexes" / file;
 }
 
-class JukeboxPopup : public Popup {
+
+namespace jbmenu {
     struct Entry { std::string name, artist, url; };
-    int m_songID = 0, m_tab = 0;
-    std::vector<Entry> m_entries;
-    CCNode* m_page = nullptr;
-    TextInput *m_search, *m_link;
-    async::TaskHolder<file::PickResult> m_picker;
-    async::TaskHolder<web::WebResponse> m_web;
+    static std::vector<Entry> entries;
+    static int songID = 0, wantTab = -1;
+    static bool importing = false, hosted = false;
+    static char search[128], link[512], name[128], artist[128], level[128], url[512];
+    static int offset = 0;
+    static fs::path picked;
+    // never destroyed, so nothing runs during game shutdown
+    static auto& picker = *new async::TaskHolder<file::PickResult>;
+    static auto& net = *new async::TaskHolder<web::WebResponse>;
 
-    bool init(int songID) {
-        if (!Popup::init(420.f, 290.f)) return false;
-        m_songID = songID;
-        panel(m_mainLayer, { 210.f, 145.f }, { 414.f, 284.f }, { 11, 12, 18 });
-        auto logo = CCSprite::create("button.png"_spr);
-        logo->setPosition({ 52.f, 264.f });
-        logo->setScale(.8f);
-        m_mainLayer->addChild(logo);
-        text(m_mainLayer, "JUKEBOX+", { 70.f, 269.f }, .5f, 110.f);
-        text(m_mainLayer, "NONG MUSIC MANAGER", { 70.f, 256.f }, .25f, 110.f, MUTED);
-        auto menu = newMenu(m_mainLayer);
-        button(menu, "Discord", { 225.f, 264.f }, 60.f, DARK, [] { web::openLinkInBrowser("https://discord.gg/fM8ka7Dwu"); });
-        button(menu, "Settings", { 295.f, 264.f }, 65.f, DARK, [this] { this->open(3); });
-        button(menu, "+ Import", { 370.f, 264.f }, 70.f, PURPLE, [this] { this->import(); });
-
-        panel(m_mainLayer, { 210.f, 227.f }, { 396.f, 42.f }, { 36, 27, 57 });
-        text(m_mainLayer, "GEOMETRY DASH MUSIC HUB", { 22.f, 239.f }, .22f, 200.f, { 196, 181, 253 });
-        text(m_mainLayer, "Your soundtrack, organized.", { 22.f, 223.f }, .5f, 360.f);
-
-        char const* tabs[] = { "Full NONG Library", "Stored NONGs", "Current level", "Settings" };
-        for (int i = 0; i < 4; i++) {
-            button(menu, tabs[i], { 62.f + i * 99.f, 193.f }, 95.f, DARK, [this, i] { this->open(i); });
-        }
-        m_page = CCNode::create();
-        m_mainLayer->addChild(m_page, 2);
-        m_search = input(m_mainLayer, "Search songs or artists...", { 300.f, 168.f }, 200.f);
-        m_search->setCallback([this](auto const&) { this->later(); });
-        m_link = input(m_mainLayer, "https://.../index.json", { 100.f, 168.f }, 180.f);
-        this->loadEntries();
-        this->open(0);
-        return true;
-    }
-    void later() {
-        queueInMainThread([self = Ref(this)] { self->draw(); });
-    }
-    void open(int tab) {
-        m_tab = tab;
-        m_search->setVisible(tab == 0);
-        m_search->setEnabled(tab == 0);
-        m_link->setVisible(tab == 3);
-        m_link->setEnabled(tab == 3);
-        this->later();
-    }
-    void import() {
-        ImportPopup::create([self = Ref(this)] { self->open(1); })->show();
-    }
-    void loadEntries() {
-        m_entries.clear();
+    static void loadEntries() {
+        entries.clear();
         for (auto& index : loadIndexes()) {
             if (!index["on"].asBool().unwrapOr(false)) continue;
             auto data = file::readJson(indexPath(str(index, "file")));
@@ -256,184 +81,259 @@ class JukeboxPopup : public Popup {
             auto json = data.unwrap();
             for (auto& group : json["nongs"]) {
                 for (auto& song : group) {
-                    auto url = str(song, "url");
-                    if (!url.empty()) m_entries.push_back({ str(song, "name"), str(song, "artist"), url });
+                    auto link = str(song, "url");
+                    if (!link.empty()) entries.push_back({ str(song, "name"), str(song, "artist"), link });
                 }
             }
         }
     }
-    void store(Entry entry) {
-        say("Downloading...");
-        m_web.spawn(web::WebRequest().get(entry.url), [this, entry](web::WebResponse res) {
-            auto file = newName(".mp3");
-            if (!res.ok() || res.into(songDir() / file).isErr()) return say("Download failed");
-            saveSong(entry.name, entry.artist, "", 0, file);
-            say("Added to Stored NONGs");
+    static void use(std::string file) {
+        Mod::get()->setSavedValue(activeKey(songID), file);
+        queueInMainThread([] {
+            if (auto layer = CCDirector::get()->getRunningScene()->getChildByType<LevelInfoLayer>(0)) {
+                if (layer->m_songWidget) layer->m_songWidget->updateSongInfo();
+            }
         });
     }
-    void use(std::string const& file) {
-        Mod::get()->setSavedValue(activeKey(m_songID), file);
-        if (auto layer = CCDirector::get()->getRunningScene()->getChildByType<LevelInfoLayer>(0)) {
-            if (layer->m_songWidget) layer->m_songWidget->updateSongInfo();
-        }
-        this->later();
-    }
-    void removeSong(std::string const& file) {
+    static void removeSong(std::string const& file) {
         auto kept = matjson::Value::array();
         for (auto& song : loadSongs()) if (str(song, "file") != file) kept.push(song);
         Mod::get()->setSavedValue("songs", kept);
         std::error_code e;
         fs::remove(songDir() / file, e);
-        this->later();
+        if (Mod::get()->getSavedValue<std::string>(activeKey(songID)) == file) use("");
     }
-    void toggle(int at) {
-        auto list = loadIndexes();
-        int i = 0;
-        for (auto& index : list) {
-            if (i++ != at) continue;
-            bool on = !index["on"].asBool().unwrapOr(false);
-            index["on"] = on;
-            Mod::get()->setSavedValue("indexes", list);
-            std::error_code e;
-            auto path = indexPath(str(index, "file"));
-            if (on && !fs::exists(path, e)) return this->fetch(str(index, "url"), path);
-            break;
-        }
-        this->loadEntries();
-        this->later();
+    static void download(std::string link, std::string n, std::string a, std::string l, int o) {
+        say("Downloading...");
+        net.spawn(web::WebRequest().get(link), [n, a, l, o](web::WebResponse res) {
+            auto file = newName(".mp3");
+            if (!res.ok() || res.into(songDir() / file).isErr()) return say("Download failed");
+            saveSong(n, a, l, o, file);
+            say("Added to Stored NONGs");
+        });
     }
-    void fetch(std::string const& url, fs::path path) {
+    static void fetch(std::string const& from, fs::path to) {
         say("Loading index...");
-        m_web.spawn(web::WebRequest().get(url), [this, path](web::WebResponse res) {
-            if (!res.ok() || res.into(path).isErr()) return say("Couldn't load that index");
-            this->loadEntries();
-            this->later();
+        net.spawn(web::WebRequest().get(from), [to](web::WebResponse res) {
+            if (!res.ok() || res.into(to).isErr()) return say("Couldn't load that index");
+            loadEntries();
             say("Index loaded");
         });
     }
-    void addIndex(std::string label, std::string url, std::string file) {
+    static void addIndex(std::string label, std::string from, std::string file) {
         auto list = loadIndexes();
-        list.push(matjson::makeObject({ { "label", label }, { "url", url }, { "file", file }, { "on", true } }));
+        list.push(matjson::makeObject({ { "label", label }, { "url", from }, { "file", file }, { "on", true } }));
         Mod::get()->setSavedValue("indexes", list);
     }
-    void addUrl() {
-        std::string url = m_link->getString();
-        if (!url.starts_with("https://")) return say("Enter an https link");
-        auto file = newName(".json");
-        this->addIndex(url, url, file);
-        m_link->setString("");
-        this->fetch(url, indexPath(file));
-        this->later();
-    }
-    void chooseJson() {
+    static void browse(bool json) {
         file::FilePickOptions options;
-        options.filters.push_back({ "JSON", { "*.json" } });
-        m_picker.spawn(file::pick(file::PickMode::OpenFile, options), [this](file::PickResult result) {
+        if (json) options.filters.push_back({ "JSON", { "*.json" } });
+        else options.filters.push_back({ "Audio", { "*.mp3", "*.ogg", "*.wav", "*.flac" } });
+        picker.spawn(file::pick(file::PickMode::OpenFile, options), [json](file::PickResult result) {
             if (result.isErr()) return;
-            auto picked = result.unwrap();
-            if (!picked) return;
-            auto data = file::readJson(*picked);
+            auto chosen = result.unwrap();
+            if (!chosen) return;
+            if (!json) { picked = *chosen; return; }
+            auto data = file::readJson(*chosen);
             if (data.isErr() || !data.unwrap().contains("nongs")) return say("That file isn't a NONG index");
             auto file = newName(".json");
             std::error_code e;
-            fs::copy_file(*picked, indexPath(file), e);
-            this->addIndex(utils::string::pathToString(picked->filename()), "", file);
-            this->loadEntries();
-            this->later();
+            fs::copy_file(*chosen, indexPath(file), e);
+            addIndex(utils::string::pathToString(chosen->filename()), "", file);
+            loadEntries();
         });
     }
 
-    void draw() {
-        m_page->removeAllChildren();
-        float top = m_tab == 0 || m_tab == 3 ? 150.f : 178.f;
-        auto list = ScrollLayer::create({ 396.f, top - 12.f });
-        list->setPosition({ 12.f, 12.f });
-        m_page->addChild(list);
-        auto content = list->m_contentLayer;
-        std::vector<geode::Function<void(CCNode*, CCMenu*)>> rows;
-        auto songs = loadSongs();
-        auto active = Mod::get()->getSavedValue<std::string>(activeKey(m_songID));
-
-        if (m_tab == 0) {
-            auto query = utils::string::toLower(std::string(m_search->getString()));
-            for (auto& entry : m_entries) {
-                if (rows.size() >= 30) break;
-                if (utils::string::toLower(entry.name + " " + entry.artist).find(query) == std::string::npos) continue;
-                rows.push_back([this, entry](CCNode* row, CCMenu* menu) {
-                    text(row, entry.name, { 12.f, 22.f }, .4f, 290.f);
-                    text(row, entry.artist, { 12.f, 9.f }, .28f, 290.f, MUTED);
-                    button(menu, "+ Store", { 355.f, 16.f }, 60.f, PURPLE, [this, entry] { this->store(entry); });
-                });
-            }
-            text(m_page, fmt::format("{} songs", m_entries.size()), { 16.f, 168.f }, .35f, 180.f, MUTED);
+    static void drawImport() {
+        if (ImGui::RadioButton("Local", !hosted)) hosted = false;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Hosted", hosted)) hosted = true;
+        ImGui::InputText("Song name *", name, sizeof(name));
+        ImGui::InputText("Artist name *", artist, sizeof(artist));
+        ImGui::InputText("Level name (optional)", level, sizeof(level));
+        ImGui::InputInt("Start offset (ms)", &offset);
+        if (hosted) ImGui::InputText("Audio URL", url, sizeof(url));
+        else {
+            if (ImGui::Button("Browse")) browse(false);
+            ImGui::SameLine();
+            ImGui::TextUnformatted(picked.empty() ? "No file chosen" : utils::string::pathToString(picked.filename()).c_str());
         }
-        if (m_tab == 1) {
-            for (auto& song : songs) {
-                auto file = str(song, "file"), name = str(song, "name"), level = str(song, "level");
-                auto sub = str(song, "artist", "Unknown") + (level.empty() ? "" : " - " + level);
-                rows.push_back([this, file, name, sub](CCNode* row, CCMenu* menu) {
-                    text(row, name, { 12.f, 22.f }, .4f, 260.f);
-                    text(row, sub, { 12.f, 9.f }, .28f, 260.f, MUTED);
-                    button(menu, "Use", { 310.f, 16.f }, 45.f, PURPLE, [this, file] { this->use(file); });
-                    button(menu, "Remove", { 362.f, 16.f }, 52.f, DARK, [this, file] { this->removeSong(file); });
-                });
-            }
+        if (ImGui::Button("Cancel")) importing = false;
+        ImGui::SameLine();
+        if (!ImGui::Button("Add song")) return;
+        if (!name[0] || !artist[0]) return say("Enter a song and artist name");
+        if (hosted) {
+            if (!std::string(url).starts_with("https://")) return say("Enter an https link");
+            download(url, name, artist, level, offset);
+        } else {
+            if (picked.empty()) return say("Select an audio file first");
+            auto file = newName("") + utils::string::pathToString(picked.extension());
+            std::error_code e;
+            fs::copy_file(picked, songDir() / file, e);
+            if (e) return say("Couldn't copy that file");
+            saveSong(name, artist, level, offset, file);
         }
-        if (m_tab == 2) {
-            std::string name = "Original level song", artist = "Geometry Dash";
-            for (auto& song : songs) {
-                if (str(song, "file") == active) { name = str(song, "name"); artist = str(song, "artist", "Unknown"); }
-            }
-            rows.push_back([this, name, artist](CCNode* row, CCMenu* menu) {
-                text(row, name, { 12.f, 22.f }, .45f, 270.f);
-                text(row, artist, { 12.f, 9.f }, .3f, 270.f, MUTED);
-                button(menu, "Original", { 355.f, 16.f }, 60.f, DARK, [this] { this->use(""); });
-            });
-        }
-        if (m_tab == 3) {
-            auto top2 = newMenu(m_page);
-            button(top2, "+ Add URL", { 230.f, 168.f }, 80.f, DARK, [this] { this->addUrl(); });
-            button(top2, "Choose JSON file", { 345.f, 168.f }, 120.f, PURPLE, [this] { this->chooseJson(); });
-            int i = 0;
-            for (auto& index : loadIndexes()) {
-                auto label = str(index, "label");
-                bool on = index["on"].asBool().unwrapOr(false);
-                int at = i++;
-                rows.push_back([this, label, on, at](CCNode* row, CCMenu* menu) {
-                    text(row, label, { 12.f, 16.f }, .35f, 320.f);
-                    auto box = CCMenuItemExt::createTogglerWithStandardSprites(.6f, [this, at](auto) { this->toggle(at); });
-                    box->toggle(on);
-                    box->setPosition({ 370.f, 16.f });
-                    menu->addChild(box);
-                });
-            }
-        }
-
-        float height = std::max(top - 12.f, rows.size() * 36.f);
-        content->setContentSize({ 396.f, height });
-        float y = height - 34.f;
-        for (auto& build : rows) {
-            auto row = CCNode::create();
-            row->setPosition({ 0.f, y });
-            content->addChild(row);
-            panel(row, { 198.f, 16.f }, { 394.f, 32.f }, PANEL);
-            build(row, newMenu(row));
-            y -= 36.f;
-        }
-        if (rows.empty()) {
-            text(content, m_tab == 0 ? "Turn on an index in Settings, or import a song." : "No stored NONGs yet.",
-                { 20.f, height / 2.f }, .35f, 356.f, MUTED);
-        }
-        list->moveToTop();
+        name[0] = artist[0] = level[0] = url[0] = 0;
+        offset = 0;
+        picked.clear();
+        importing = false;
+        wantTab = 1;
     }
-public:
-    static JukeboxPopup* create(int songID) {
-        auto p = new JukeboxPopup();
-        if (p->init(songID)) { p->autorelease(); return p; }
-        delete p;
-        return nullptr;
+
+    static bool tab(char const* label, int id) {
+        return ImGui::BeginTabItem(label, nullptr, wantTab == id ? ImGuiTabItemFlags_SetSelected : 0);
     }
-};
+    static bool card(char const* title, std::string const& sub, int id) {
+        ImGui::PushID(id);
+        bool open = ImGui::BeginChild("card", ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+        ImGui::TextUnformatted(title);
+        ImGui::TextDisabled("%s", sub.c_str());
+        return open;
+    }
+    static void endCard() {
+        ImGui::EndChild();
+        ImGui::PopID();
+    }
+
+    static void draw() {
+        auto screen = ImGui::GetIO().DisplaySize;
+        ImGui::SetNextWindowPos(ImVec2(screen.x * .5f, screen.y * .5f), ImGuiCond_Always, ImVec2(.5f, .5f));
+        ImGui::SetNextWindowSize(ImVec2(screen.x * .75f, screen.y * .85f));
+        bool open = true;
+        ImGui::Begin("JUKEBOX+  |  NONG MUSIC MANAGER", &open, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
+        ImGui::SetWindowFontScale(std::max(1.f, screen.y / 800.f));
+
+        if (ImGui::Button("Discord")) web::openLinkInBrowser("https://discord.gg/fM8ka7Dwu");
+        ImGui::SameLine();
+        if (ImGui::Button("Settings")) { wantTab = 3; importing = false; }
+        ImGui::SameLine();
+        if (ImGui::Button("+ Import song")) importing = true;
+        ImGui::TextColored(ImVec4(.77f, .71f, .99f, 1.f), "GEOMETRY DASH MUSIC HUB");
+        ImGui::TextUnformatted("Your soundtrack, organized.");
+        ImGui::Separator();
+
+        if (importing) drawImport();
+        else if (ImGui::BeginTabBar("tabs")) {
+            auto songs = loadSongs();
+            auto active = Mod::get()->getSavedValue<std::string>(activeKey(songID));
+            int id = 0;
+            if (tab("Full NONG Library", 0)) {
+                ImGui::InputTextWithHint("##search", "Search songs or artists...", search, sizeof(search));
+                if (entries.empty()) ImGui::TextUnformatted("Turn on an index in Settings, or import a song.");
+                auto query = utils::string::toLower(std::string(search));
+                for (auto& e : entries) {
+                    if (id >= 50) break;
+                    if (utils::string::toLower(e.name + " " + e.artist).find(query) == std::string::npos) continue;
+                    if (card(e.name.c_str(), e.artist, id++)) {
+                        if (ImGui::Button("+ Store")) download(e.url, e.name, e.artist, "", 0);
+                    }
+                    endCard();
+                }
+                ImGui::EndTabItem();
+            }
+            if (tab("Stored NONGs", 1)) {
+                std::string removing;
+                for (auto& song : songs) {
+                    auto file = str(song, "file"), title = str(song, "name"), where = str(song, "level");
+                    auto sub = str(song, "artist", "Unknown") + (where.empty() ? "" : " - " + where);
+                    if (card(title.c_str(), sub, id++)) {
+                        if (ImGui::Button(file == active ? "Using" : "Use")) use(file);
+                        ImGui::SameLine();
+                        if (ImGui::Button("Remove")) removing = file;
+                    }
+                    endCard();
+                }
+                if (!removing.empty()) removeSong(removing);
+                if (!id) ImGui::TextUnformatted("No stored NONGs yet.");
+                ImGui::EndTabItem();
+            }
+            if (tab("Current level", 2)) {
+                std::string title = "Original level song", by = "Geometry Dash";
+                for (auto& song : songs) {
+                    if (str(song, "file") == active) { title = str(song, "name"); by = str(song, "artist", "Unknown"); }
+                }
+                if (card(title.c_str(), by, 0)) {
+                    if (ImGui::Button("Original")) use("");
+                }
+                endCard();
+                ImGui::EndTabItem();
+            }
+            if (tab("Settings", 3)) {
+                ImGui::InputTextWithHint("##link", "https://.../index.json", link, sizeof(link));
+                ImGui::SameLine();
+                if (ImGui::Button("+ Add URL")) {
+                    std::string from = link;
+                    if (!from.starts_with("https://")) say("Enter an https link");
+                    else {
+                        auto file = newName(".json");
+                        addIndex(from, from, file);
+                        fetch(from, indexPath(file));
+                        link[0] = 0;
+                    }
+                }
+                if (ImGui::Button("Choose JSON file")) browse(true);
+                auto list = loadIndexes();
+                for (auto& index : list) {
+                    bool on = index["on"].asBool().unwrapOr(false);
+                    ImGui::PushID(id++);
+                    if (ImGui::Checkbox(str(index, "label").c_str(), &on)) {
+                        index["on"] = on;
+                        Mod::get()->setSavedValue("indexes", list);
+                        auto path = indexPath(str(index, "file"));
+                        std::error_code e;
+                        if (on && !fs::exists(path, e)) fetch(str(index, "url"), path);
+                        else loadEntries();
+                    }
+                    ImGui::PopID();
+                }
+                ImGui::EndTabItem();
+            }
+            wantTab = -1;
+            ImGui::EndTabBar();
+        }
+        ImGui::End();
+        if (!open) ImGuiCocos::get().setVisible(false);
+    }
+
+    static void style() {
+        for (char const* path : { "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf" }) {
+            std::error_code e;
+            if (!fs::exists(path, e)) continue;
+            ImGui::GetIO().Fonts->AddFontFromFileTTF(path, 20.f);
+            break;
+        }
+        auto& s = ImGui::GetStyle();
+        s.WindowRounding = 16.f;
+        s.ChildRounding = 12.f;
+        s.FrameRounding = 9.f;
+        s.TabRounding = 9.f;
+        s.FramePadding = ImVec2(12.f, 7.f);
+        s.WindowPadding = ImVec2(18.f, 16.f);
+        auto c = s.Colors;
+        ImVec4 purple(.55f, .36f, .96f, 1.f), dark(.10f, .11f, .16f, 1.f), mid(.16f, .13f, .24f, 1.f);
+        c[ImGuiCol_WindowBg] = ImVec4(.043f, .047f, .07f, .98f);
+        c[ImGuiCol_ChildBg] = ImVec4(.09f, .098f, .137f, 1.f);
+        c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = mid;
+        c[ImGuiCol_FrameBg] = dark;
+        c[ImGuiCol_Button] = c[ImGuiCol_Tab] = mid;
+        c[ImGuiCol_ButtonHovered] = c[ImGuiCol_ButtonActive] = c[ImGuiCol_TabHovered] = c[ImGuiCol_TabSelected] = purple;
+        c[ImGuiCol_CheckMark] = ImVec4(.56f, .9f, .66f, 1.f);
+    }
+
+    static void open(int id) {
+        songID = id;
+        importing = false;
+        wantTab = 0;
+        loadEntries();
+        ImGuiCocos::get().setVisible(true);
+    }
+}
+
+$on_mod(Loaded) {
+    ImGuiCocos::get().setup(jbmenu::style).draw(jbmenu::draw);
+    ImGuiCocos::get().setInputMode(ImGuiCocos::InputMode::Blocking);
+    ImGuiCocos::get().setVisible(false);
+}
 
 class $modify(PlayLayer) {
     void startMusic() {
@@ -460,7 +360,7 @@ class $modify(JukeboxLevelInfo, LevelInfoLayer) {
                 FLAlertLayer::create("Jukebox+", "This level doesn't use a custom song.", "OK")->show();
                 return;
             }
-            JukeboxPopup::create(songID)->show();
+            jbmenu::open(songID);
         });
         // top-right corner of the song box, in screen coordinates
         auto winSize = CCDirector::get()->getWinSize();
