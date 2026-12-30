@@ -152,8 +152,6 @@ public:
 class $modify(JukeboxLevelInfo, LevelInfoLayer) {
     bool init(GJGameLevel* level, bool challenge) {
         if (!LevelInfoLayer::init(level, challenge)) return false;
-        if (!m_songWidget || !m_songWidget->m_bgSpr) return true;
-
         auto sprite = CircleButtonSprite::create(CCLabelBMFont::create("J+", "bigFont.fnt"));
         sprite->setScale(.6f);
         auto button = CCMenuItemExt::createSpriteExtra(sprite, [this](auto) {
@@ -164,14 +162,14 @@ class $modify(JukeboxLevelInfo, LevelInfoLayer) {
             }
             JukeboxPopup::create(songID)->show();
         });
-        auto bg = m_songWidget->m_bgSpr;
-        auto size = bg->getScaledContentSize();
+        // top-right corner of the song box, in screen coordinates
+        auto winSize = CCDirector::get()->getWinSize();
         auto menu = CCMenu::create();
         menu->setPosition({ 0.f, 0.f });
         menu->setID("jukebox-plus-menu"_spr);
-        button->setPosition(bg->getPosition() + CCPoint { size.width / 2.f, size.height / 2.f });
+        button->setPosition({ winSize.width / 2.f + 149.f, 89.f });
         menu->addChild(button);
-        m_songWidget->addChild(menu, 10);
+        this->addChild(menu, 20);
         return true;
     }
 };
