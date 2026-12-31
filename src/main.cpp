@@ -127,7 +127,7 @@ namespace jbmenu {
         list.push(matjson::makeObject({ { "label", label }, { "url", from }, { "file", file }, { "on", true } }));
         Mod::get()->setSavedValue("indexes", list);
     }
-    static void browse(bool json) {
+    static void openPicker(bool json) {
         file::FilePickOptions options;
         if (json) options.filters.push_back({ "JSON", { "*.json" } });
         else options.filters.push_back({ "Audio", { "*.mp3", "*.ogg", "*.wav", "*.flac" } });
@@ -146,23 +146,44 @@ namespace jbmenu {
         });
     }
 
+    // open the file window after ImGui has finished drawing, not in the middle of it
+    static void browse(bool json) {
+        queueInMainThread([json] { openPicker(json); });
+    }
+
+    // faint purple halo around the last widget (width 0 means its full size)
+    static void glow(float width = 0.f) {
+        auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        if (width > 0.f) b.x = a.x + width;
+        for (int i = 1; i <= 4; i++) {
+            ImGui::GetWindowDrawList()->AddRect(ImVec2(a.x - i, a.y - i), ImVec2(b.x + i, b.y + i),
+                IM_COL32(139, 92, 246, (5 - i) * 11), 10.f + i, 0, 1.5f);
+        }
+    }
+    static bool lit(bool result, float width = 0.f) {
+        glow(width);
+        return result;
+    }
+
     static void drawImport() {
-        if (ImGui::RadioButton("Local", !hosted)) hosted = false;
+        if (lit(ImGui::RadioButton("Local", !hosted), ImGui::GetFrameHeight())) hosted = false;
         ImGui::SameLine();
-        if (ImGui::RadioButton("Hosted", hosted)) hosted = true;
-        ImGui::InputText("Song name *", name, sizeof(name));
-        ImGui::InputText("Artist name *", artist, sizeof(artist));
-        ImGui::InputText("Level name (optional)", level, sizeof(level));
-        ImGui::InputInt("Start offset (ms)", &offset);
-        if (hosted) ImGui::InputText("Audio URL", url, sizeof(url));
+        if (lit(ImGui::RadioButton("Hosted", hosted), ImGui::GetFrameHeight())) hosted = true;
+        lit(ImGui::InputText("Song name *", name, sizeof(name)), ImGui::CalcItemWidth());
+        lit(ImGui::InputText("Artist name *", artist, sizeof(artist)), ImGui::CalcItemWidth());
+        lit(ImGui::InputText("Level name (optional)", level, sizeof(level)), ImGui::CalcItemWidth());
+        lit(ImGui::InputInt("Start offset (ms)", &offset), ImGui::CalcItemWidth());
+        if (hosted) lit(ImGui::InputText("Audio URL", url, sizeof(url)), ImGui::CalcItemWidth());
         else {
-            if (ImGui::Button("Browse")) browse(false);
+            if (lit(ImGui::Button("Browse"))) browse(false);
             ImGui::SameLine();
             ImGui::TextUnformatted(picked.empty() ? "No file chosen" : utils::string::pathToString(picked.filename()).c_str());
         }
-        if (ImGui::Button("Cancel")) importing = false;
+        if (lit(ImGui::Button("Publish to INDEX"))) web::openLinkInBrowser("https://jukebox-plus-song-hu-396q.bolt.host/");
+        ImGui::Spacing();
+        if (lit(ImGui::Button("Cancel"))) importing = false;
         ImGui::SameLine();
-        if (!ImGui::Button("Add song")) return;
+        if (!lit(ImGui::Button("Add song"))) return;
         if (!name[0] || !artist[0]) return say("Enter a song and artist name");
         if (hosted) {
             if (!std::string(url).starts_with("https://")) return say("Enter an https link");
@@ -183,7 +204,7 @@ namespace jbmenu {
     }
 
     static bool tab(char const* label, int id) {
-        return ImGui::BeginTabItem(label, nullptr, wantTab == id ? ImGuiTabItemFlags_SetSelected : 0);
+        return lit(ImGui::BeginTabItem(label, nullptr, wantTab == id ? ImGuiTabItemFlags_SetSelected : 0));
     }
     static bool card(char const* title, std::string const& sub, int id) {
         ImGui::PushID(id);
@@ -194,6 +215,7 @@ namespace jbmenu {
     }
     static void endCard() {
         ImGui::EndChild();
+        glow();
         ImGui::PopID();
     }
 
@@ -218,11 +240,11 @@ namespace jbmenu {
                 IM_COL32(139, 92, 246, (15 - i) * 4), 16.f + g, 0, 2.f);
         }
 
-        if (ImGui::Button("Discord")) web::openLinkInBrowser("https://discord.gg/fM8ka7Dwu");
+        if (lit(ImGui::Button("Discord"))) web::openLinkInBrowser("https://discord.gg/fM8ka7Dwu");
         ImGui::SameLine();
-        if (ImGui::Button("Settings")) { wantTab = 3; importing = false; }
+        if (lit(ImGui::Button("Settings"))) { wantTab = 3; importing = false; }
         ImGui::SameLine();
-        if (ImGui::Button("+ Import song")) importing = true;
+        if (lit(ImGui::Button("+ Import song"))) importing = true;
         ImGui::TextColored(ImVec4(.77f, .71f, .99f, 1.f), "GEOMETRY DASH MUSIC HUB");
         ImGui::TextUnformatted("Your soundtrack, organized.");
         ImGui::Separator();
@@ -233,14 +255,14 @@ namespace jbmenu {
             auto active = Mod::get()->getSavedValue<std::string>(activeKey(songID));
             int id = 0;
             if (tab("Full NONG Library", 0)) {
-                ImGui::InputTextWithHint("##search", "Search songs or artists...", search, sizeof(search));
+                lit(ImGui::InputTextWithHint("##search", "Search songs or artists...", search, sizeof(search)), ImGui::CalcItemWidth());
                 if (entries.empty()) ImGui::TextUnformatted("Turn on an index in Settings, or import a song.");
                 auto query = utils::string::toLower(std::string(search));
                 for (auto& e : entries) {
                     if (id >= 50) break;
                     if (utils::string::toLower(e.name + " " + e.artist).find(query) == std::string::npos) continue;
                     if (card(e.name.c_str(), e.artist, id++)) {
-                        if (ImGui::Button("+ Store")) download(e.url, e.name, e.artist, "", e.offset);
+                        if (lit(ImGui::Button("+ Store"))) download(e.url, e.name, e.artist, "", e.offset);
                     }
                     endCard();
                 }
@@ -252,9 +274,9 @@ namespace jbmenu {
                     auto file = str(song, "file"), title = str(song, "name"), where = str(song, "level");
                     auto sub = str(song, "artist", "Unknown") + (where.empty() ? "" : " - " + where);
                     if (card(title.c_str(), sub, id++)) {
-                        if (ImGui::Button(file == active ? "Using" : "Use")) use(file);
+                        if (lit(ImGui::Button(file == active ? "Using" : "Use"))) use(file);
                         ImGui::SameLine();
-                        if (ImGui::Button("Remove")) removing = file;
+                        if (lit(ImGui::Button("Remove"))) removing = file;
                     }
                     endCard();
                 }
@@ -268,15 +290,15 @@ namespace jbmenu {
                     if (str(song, "file") == active) { title = str(song, "name"); by = str(song, "artist", "Unknown"); }
                 }
                 if (card(title.c_str(), by, 0)) {
-                    if (ImGui::Button("Original")) use("");
+                    if (lit(ImGui::Button("Original"))) use("");
                 }
                 endCard();
                 ImGui::EndTabItem();
             }
             if (tab("Settings", 3)) {
-                ImGui::InputTextWithHint("##link", "https://.../index.json", link, sizeof(link));
+                lit(ImGui::InputTextWithHint("##link", "https://.../index.json", link, sizeof(link)), ImGui::CalcItemWidth());
                 ImGui::SameLine();
-                if (ImGui::Button("+ Add URL")) {
+                if (lit(ImGui::Button("+ Add URL"))) {
                     std::string from = link;
                     if (!from.starts_with("https://")) say("Enter an https link");
                     else {
@@ -286,12 +308,12 @@ namespace jbmenu {
                         link[0] = 0;
                     }
                 }
-                if (ImGui::Button("Choose JSON file")) browse(true);
+                if (lit(ImGui::Button("Choose JSON file"))) browse(true);
                 auto list = loadIndexes();
                 for (auto& index : list) {
                     bool on = index["on"].asBool().unwrapOr(false);
                     ImGui::PushID(id++);
-                    if (ImGui::Checkbox(str(index, "label").c_str(), &on)) {
+                    if (lit(ImGui::Checkbox(str(index, "label").c_str(), &on), ImGui::GetFrameHeight())) {
                         index["on"] = on;
                         Mod::get()->setSavedValue("indexes", list);
                         auto path = indexPath(str(index, "file"));
