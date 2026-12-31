@@ -89,6 +89,38 @@ namespace jbmenu {
             else for (auto& group : json["nongs"]) for (auto& song : group) add(song);
         }
     }
+    static FMOD::Sound* sound = nullptr;
+    static FMOD::Channel* channel = nullptr;
+    static std::string playing, editing;
+    static char editName[128], editArtist[128], editLevel[128];
+    static int editOffset = 0;
+    static bool confirmAll = false;
+
+    static void stopPreview() {
+        if (playing.empty()) return;
+        if (channel) channel->stop();
+        if (sound) sound->release();
+        channel = nullptr;
+        sound = nullptr;
+        playing.clear();
+        FMODAudioEngine::get()->m_backgroundMusicChannel->setPaused(false);
+    }
+    static void preview(std::string const& file, int ms) {
+        stopPreview();
+        auto engine = FMODAudioEngine::get();
+        auto path = utils::string::pathToString(songDir() / file);
+        if (engine->m_system->createSound(path.c_str(), FMOD_CREATESTREAM | FMOD_LOOP_OFF, nullptr, &sound) != FMOD_OK
+            || engine->m_system->playSound(sound, nullptr, true, &channel) != FMOD_OK) {
+            if (sound) sound->release();
+            sound = nullptr;
+            return say("Couldn't play that song");
+        }
+        engine->m_backgroundMusicChannel->setPaused(true);
+        channel->setPosition(std::max(ms, 0), FMOD_TIMEUNIT_MS);
+        channel->setPaused(false);
+        playing = file;
+    }
+
     static void use(std::string file) {
         Mod::get()->setSavedValue(activeKey(songID), file);
         queueInMainThread([] {
@@ -104,6 +136,7 @@ namespace jbmenu {
         std::error_code e;
         fs::remove(songDir() / file, e);
         if (Mod::get()->getSavedValue<std::string>(activeKey(songID)) == file) use("");
+        if (playing == file) stopPreview();
     }
     static void download(std::string link, std::string n, std::string a, std::string l, int o) {
         say("Downloading...");
@@ -179,7 +212,7 @@ namespace jbmenu {
             ImGui::SameLine();
             ImGui::TextUnformatted(picked.empty() ? "No file chosen" : utils::string::pathToString(picked.filename()).c_str());
         }
-        if (lit(ImGui::Button("Publish to INDEX"))) web::openLinkInBrowser("https://jukebox-plus-song-hu-396q.bolt.host/");
+        if (lit(ImGui::Button("Publish to INDEX"))) web::openLinkInBrowser("https://jukebox-plus-nonglib.bolt.host/");
         ImGui::Spacing();
         if (lit(ImGui::Button("Cancel"))) importing = false;
         ImGui::SameLine();
@@ -270,18 +303,69 @@ namespace jbmenu {
             }
             if (tab("Stored NONGs", 1)) {
                 std::string removing;
+                bool saving = false;
+                if (!confirmAll) {
+                    if (!songs.size()) ImGui::BeginDisabled();
+                    if (lit(ImGui::Button("Remove all"))) confirmAll = true;
+                    if (!songs.size()) ImGui::EndDisabled();
+                } else {
+                    ImGui::TextUnformatted("Are you sure? This deletes every stored song.");
+                    if (lit(ImGui::Button("Yes, remove all"))) {
+                        for (auto& song : songs) removeSong(str(song, "file"));
+                        confirmAll = false;
+                    }
+                    ImGui::SameLine();
+                    if (lit(ImGui::Button("No"))) confirmAll = false;
+                }
                 lit(ImGui::InputTextWithHint("##stored", "Search stored songs...", storedSearch, sizeof(storedSearch)), ImGui::CalcItemWidth());
                 auto wanted = utils::string::toLower(std::string(storedSearch));
                 for (auto& song : songs) {
                     auto file = str(song, "file"), title = str(song, "name"), where = str(song, "level");
                     auto sub = str(song, "artist", "Unknown") + (where.empty() ? "" : " - " + where);
                     if (utils::string::toLower(title + " " + sub).find(wanted) == std::string::npos) continue;
+                    int ms = static_cast<int>(song["offset"].asInt().unwrapOr(0));
                     if (card(title.c_str(), sub, id++)) {
-                        if (lit(ImGui::Button(file == active ? "Using" : "Use"))) use(file);
-                        ImGui::SameLine();
-                        if (lit(ImGui::Button("Remove"))) removing = file;
+                        if (editing == file) {
+                            lit(ImGui::InputText("Song name", editName, sizeof(editName)), ImGui::CalcItemWidth());
+                            lit(ImGui::InputText("Artist", editArtist, sizeof(editArtist)), ImGui::CalcItemWidth());
+                            lit(ImGui::InputText("Level name", editLevel, sizeof(editLevel)), ImGui::CalcItemWidth());
+                            lit(ImGui::InputInt("Start offset (ms)", &editOffset), ImGui::CalcItemWidth());
+                            if (lit(ImGui::Button("Save"))) saving = true;
+                            ImGui::SameLine();
+                            if (lit(ImGui::Button("Cancel"))) editing.clear();
+                        } else {
+                            if (lit(ImGui::Button(file == active ? "Using" : "Use"))) use(file);
+                            ImGui::SameLine();
+                            if (lit(ImGui::Button(file == playing ? "Stop" : "Preview"))) {
+                                if (file == playing) stopPreview();
+                                else preview(file, ms);
+                            }
+                            ImGui::SameLine();
+                            if (lit(ImGui::Button("Edit"))) {
+                                editing = file;
+                                snprintf(editName, sizeof(editName), "%s", title.c_str());
+                                snprintf(editArtist, sizeof(editArtist), "%s", str(song, "artist").c_str());
+                                snprintf(editLevel, sizeof(editLevel), "%s", where.c_str());
+                                editOffset = ms;
+                            }
+                            ImGui::SameLine();
+                            if (lit(ImGui::Button("Remove"))) removing = file;
+                        }
                     }
                     endCard();
+                }
+                if (saving) {
+                    auto all = loadSongs();
+                    for (auto& song : all) {
+                        if (str(song, "file") != editing) continue;
+                        if (editName[0]) song["name"] = std::string(editName);
+                        if (editArtist[0]) song["artist"] = std::string(editArtist);
+                        song["level"] = std::string(editLevel);
+                        song["offset"] = editOffset;
+                    }
+                    Mod::get()->setSavedValue("songs", all);
+                    editing.clear();
+                    use(Mod::get()->getSavedValue<std::string>(activeKey(songID)));
                 }
                 if (!removing.empty()) removeSong(removing);
                 if (!id) ImGui::TextUnformatted(wanted.empty() ? "No stored NONGs yet." : "No matches.");
@@ -332,7 +416,12 @@ namespace jbmenu {
             ImGui::EndTabBar();
         }
         ImGui::End();
-        if (!open) ImGuiCocos::get().setVisible(false);
+        if (!open) {
+            stopPreview();
+            editing.clear();
+            confirmAll = false;
+            ImGuiCocos::get().setVisible(false);
+        }
     }
 
     static void style() {
