@@ -61,7 +61,7 @@ static fs::path indexPath(std::string const& file) {
 
 
 namespace jbmenu {
-    struct Entry { std::string name, artist, url; };
+    struct Entry { std::string name, artist, url; int offset; };
     static std::vector<Entry> entries;
     static int songID = 0, wantTab = -1;
     static bool importing = false, hosted = false;
@@ -79,12 +79,14 @@ namespace jbmenu {
             auto data = file::readJson(indexPath(str(index, "file")));
             if (data.isErr()) continue;
             auto json = data.unwrap();
-            for (auto& group : json["nongs"]) {
-                for (auto& song : group) {
-                    auto link = str(song, "url");
-                    if (!link.empty()) entries.push_back({ str(song, "name"), str(song, "artist"), link });
-                }
-            }
+            auto add = [](matjson::Value const& song) {
+                auto link = str(song, "url");
+                if (!link.empty()) entries.push_back({ str(song, "name"), str(song, "artist"), link,
+                    static_cast<int>(song["startOffset"].asInt().unwrapOr(0)) });
+            };
+            // a plain list (Song Hub) or the Jukebox "nongs" layout
+            if (json.isArray()) for (auto& song : json) add(song);
+            else for (auto& group : json["nongs"]) for (auto& song : group) add(song);
         }
     }
     static void use(std::string file) {
@@ -135,7 +137,7 @@ namespace jbmenu {
             if (!chosen) return;
             if (!json) { picked = *chosen; return; }
             auto data = file::readJson(*chosen);
-            if (data.isErr() || !data.unwrap().contains("nongs")) return say("That file isn't a NONG index");
+            if (data.isErr() || (!data.unwrap().isArray() && !data.unwrap().contains("nongs"))) return say("That file isn't a NONG index");
             auto file = newName(".json");
             std::error_code e;
             fs::copy_file(*chosen, indexPath(file), e);
@@ -203,6 +205,19 @@ namespace jbmenu {
         ImGui::Begin("JUKEBOX+  |  NONG MUSIC MANAGER", &open, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove);
         ImGui::SetWindowFontScale(std::max(1.f, screen.y / 800.f));
 
+        // Esc, Delete or Backspace closes the menu, unless a text box is in use
+        if (!ImGui::GetIO().WantTextInput && (ImGui::IsKeyPressed(ImGuiKey_Escape, false)
+            || ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false))) open = false;
+
+        // soft purple glow around the window
+        auto pos = ImGui::GetWindowPos();
+        auto size = ImGui::GetWindowSize();
+        for (int i = 1; i <= 14; i++) {
+            float g = i * 1.5f;
+            ImGui::GetBackgroundDrawList()->AddRect(ImVec2(pos.x - g, pos.y - g), ImVec2(pos.x + size.x + g, pos.y + size.y + g),
+                IM_COL32(139, 92, 246, (15 - i) * 4), 16.f + g, 0, 2.f);
+        }
+
         if (ImGui::Button("Discord")) web::openLinkInBrowser("https://discord.gg/fM8ka7Dwu");
         ImGui::SameLine();
         if (ImGui::Button("Settings")) { wantTab = 3; importing = false; }
@@ -225,7 +240,7 @@ namespace jbmenu {
                     if (id >= 50) break;
                     if (utils::string::toLower(e.name + " " + e.artist).find(query) == std::string::npos) continue;
                     if (card(e.name.c_str(), e.artist, id++)) {
-                        if (ImGui::Button("+ Store")) download(e.url, e.name, e.artist, "", 0);
+                        if (ImGui::Button("+ Store")) download(e.url, e.name, e.artist, "", e.offset);
                     }
                     endCard();
                 }
@@ -281,7 +296,7 @@ namespace jbmenu {
                         Mod::get()->setSavedValue("indexes", list);
                         auto path = indexPath(str(index, "file"));
                         std::error_code e;
-                        if (on && !fs::exists(path, e)) fetch(str(index, "url"), path);
+                        if (on && !str(index, "url").empty()) fetch(str(index, "url"), path);
                         else loadEntries();
                     }
                     ImGui::PopID();
@@ -307,12 +322,14 @@ namespace jbmenu {
         s.ChildRounding = 12.f;
         s.FrameRounding = 9.f;
         s.TabRounding = 9.f;
+        s.ChildBorderSize = 1.5f;
         s.FramePadding = ImVec2(12.f, 7.f);
         s.WindowPadding = ImVec2(18.f, 16.f);
         auto c = s.Colors;
         ImVec4 purple(.55f, .36f, .96f, 1.f), dark(.10f, .11f, .16f, 1.f), mid(.16f, .13f, .24f, 1.f);
         c[ImGuiCol_WindowBg] = ImVec4(.043f, .047f, .07f, .98f);
         c[ImGuiCol_ChildBg] = ImVec4(.09f, .098f, .137f, 1.f);
+        c[ImGuiCol_Border] = ImVec4(.55f, .36f, .96f, .45f);
         c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = mid;
         c[ImGuiCol_FrameBg] = dark;
         c[ImGuiCol_Button] = c[ImGuiCol_Tab] = mid;
