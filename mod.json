@@ -5,7 +5,7 @@
   },
   "id": "bikky.jukebox-plus",
   "name": "Jukebox+",
-  "version": "v1.2.0",
+  "version": "v1.3.0",
   "developer": "Bikky",
   "description": "Swap a level's custom song for your own audio file.",
   "dependencies": {
@@ -13,7 +13,8 @@
   },
   "resources": {
     "files": [
-      "resources/button.png"
+      "resources/button.png",
+      "resources/VarelaRound-Regular.ttf"
     ]
   }
 }

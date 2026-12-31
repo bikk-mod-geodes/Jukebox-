@@ -65,7 +65,7 @@ namespace jbmenu {
     static std::vector<Entry> entries;
     static int songID = 0, wantTab = -1;
     static bool importing = false, hosted = false;
-    static char search[128], link[512], name[128], artist[128], level[128], url[512];
+    static char storedSearch[128], search[128], link[512], name[128], artist[128], level[128], url[512];
     static int offset = 0;
     static fs::path picked;
     // never destroyed, so nothing runs during game shutdown
@@ -270,9 +270,12 @@ namespace jbmenu {
             }
             if (tab("Stored NONGs", 1)) {
                 std::string removing;
+                lit(ImGui::InputTextWithHint("##stored", "Search stored songs...", storedSearch, sizeof(storedSearch)), ImGui::CalcItemWidth());
+                auto wanted = utils::string::toLower(std::string(storedSearch));
                 for (auto& song : songs) {
                     auto file = str(song, "file"), title = str(song, "name"), where = str(song, "level");
                     auto sub = str(song, "artist", "Unknown") + (where.empty() ? "" : " - " + where);
+                    if (utils::string::toLower(title + " " + sub).find(wanted) == std::string::npos) continue;
                     if (card(title.c_str(), sub, id++)) {
                         if (lit(ImGui::Button(file == active ? "Using" : "Use"))) use(file);
                         ImGui::SameLine();
@@ -281,7 +284,7 @@ namespace jbmenu {
                     endCard();
                 }
                 if (!removing.empty()) removeSong(removing);
-                if (!id) ImGui::TextUnformatted("No stored NONGs yet.");
+                if (!id) ImGui::TextUnformatted(wanted.empty() ? "No stored NONGs yet." : "No matches.");
                 ImGui::EndTabItem();
             }
             if (tab("Current level", 2)) {
@@ -333,11 +336,10 @@ namespace jbmenu {
     }
 
     static void style() {
-        for (char const* path : { "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf" }) {
-            std::error_code e;
-            if (!fs::exists(path, e)) continue;
-            ImGui::GetIO().Fonts->AddFontFromFileTTF(path, 20.f);
-            break;
+        auto font = Mod::get()->getResourcesDir() / "VarelaRound-Regular.ttf";
+        std::error_code e;
+        if (fs::exists(font, e)) {
+            ImGui::GetIO().Fonts->AddFontFromFileTTF(utils::string::pathToString(font).c_str(), 21.f);
         }
         auto& s = ImGui::GetStyle();
         s.WindowRounding = 16.f;
